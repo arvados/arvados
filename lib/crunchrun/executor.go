@@ -36,10 +36,14 @@ type containerSpec struct {
 // containerExecutor is an interface to a container runtime
 // (docker/singularity).
 type containerExecutor interface {
-	// ImageLoad loads the image from the given tarball such that
-	// it can be used to create/start a container.
+	// LoadImage loads the image from the given tarball such that
+	// it can be used to create/start a container, and returns the
+	// image reference to pass to Create as containerSpec.Image.
+	// That is usually imageID, but can differ when the runtime
+	// stores the image under a different ID than the one recorded
+	// in the image collection.
 	LoadImage(imageID string, imageTarballPath string, container arvados.Container, keepMount string,
-		containerClient *arvados.Client) error
+		containerClient *arvados.Client) (string, error)
 
 	// Wait for the container process to finish, and return its
 	// exit code. If applicable, also remove the stopped container

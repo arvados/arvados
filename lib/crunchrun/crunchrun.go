@@ -278,13 +278,8 @@ func (runner *ContainerRunner) LoadImage() (string, error) {
 	runner.CrunchLog.Printf("Using Docker image id %q", imageID)
 
 	runner.CrunchLog.Print("Loading Docker image from keep")
-	err = runner.executor.LoadImage(imageID, imageTarballPath, runner.Container, runner.ArvMountPoint,
+	return runner.executor.LoadImage(imageID, imageTarballPath, runner.Container, runner.ArvMountPoint,
 		runner.containerClient)
-	if err != nil {
-		return "", err
-	}
-
-	return imageID, nil
 }
 
 func (runner *ContainerRunner) ArvMountCmd(cmdline []string, token string) (c *exec.Cmd, err error) {

@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path"
 	"slices"
 	"strconv"
 	"strings"
@@ -78,35 +79,140 @@ func (e *dockerExecutor) Runtime() string {
 	return "docker " + info
 }
 
+// LoadImage ensures the image in imageTarballPath is present in the
+// local Docker image store, and returns the reference to use when
+// creating a container from it.
+//
+// imageID is the ID recorded in the image collection (the tarball's
+// file name). Depending on which Docker image store the image was
+// registered from, and which store this daemon uses, that may be
+// either the image's config digest (classic store) or its manifest
+// digest (containerd store) -- so the local image can have a
+// different ID than the recorded one. See
+// https://github.com/arvados/arvados/issues/488. LoadImage resolves
+// the local ID using the digests in the tarball itself and the IDs
+// Docker reports when loading it.
 func (e *dockerExecutor) LoadImage(imageID string, imageTarballPath string, container arvados.Container, arvMountPoint string,
-	containerClient *arvados.Client) error {
-	_, _, err := e.dockerclient.ImageInspectWithRaw(context.TODO(), imageID)
-	if err == nil {
+	containerClient *arvados.Client) (string, error) {
+	if _, ok := e.inspectID(imageID); ok {
 		// already loaded
-		return nil
+		return imageID, nil
+	}
+
+	// The image might already be loaded under the other kind of
+	// digest. Check that before reading the whole tarball.
+	candidates := e.tarballImageIDs(imageID, imageTarballPath)
+	if id, ok := e.resolveImageID(imageID, candidates); ok {
+		return id, nil
 	}
 
 	f, err := os.Open(imageTarballPath)
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer f.Close()
 	resp, err := e.dockerclient.ImageLoad(context.TODO(), f, true)
 	if err != nil {
-		return fmt.Errorf("ImageLoad: %w", err)
+		return "", fmt.Errorf("ImageLoad: %w", err)
 	}
 	defer resp.Body.Close()
-	var message jsonmessage.JSONMessage
-	err = json.NewDecoder(resp.Body).Decode(&message)
+	var loadedIDs, loadedRefs []string
+	dec := json.NewDecoder(resp.Body)
+	for {
+		var message jsonmessage.JSONMessage
+		err = dec.Decode(&message)
+		if err == io.EOF {
+			break
+		} else if err != nil {
+			return "", fmt.Errorf("could not parse Docker response: %w", err)
+		}
+		if message.Error != nil {
+			return "", fmt.Errorf("ImageLoad: %w", message.Error)
+		}
+		// message.Stream is typically "Loaded image:
+		// hello-world:latest\n" or "Loaded image ID:
+		// sha256:...\n", one message per image/tag.
+		for _, line := range strings.Split(message.Stream, "\n") {
+			line = strings.TrimSpace(line)
+			if line == "" {
+				continue
+			}
+			e.logf("%s", line)
+			if id, ok := strings.CutPrefix(line, "Loaded image ID: "); ok {
+				loadedIDs = append(loadedIDs, id)
+			} else if ref, ok := strings.CutPrefix(line, "Loaded image: "); ok {
+				loadedRefs = append(loadedRefs, ref)
+			}
+		}
+	}
+
+	if _, ok := e.inspectID(imageID); ok {
+		return imageID, nil
+	}
+	// If Docker told us exactly which image it loaded, that is
+	// also a candidate. With more than one image in the tarball
+	// we can't tell which one is meant.
+	if len(loadedIDs) == 1 {
+		candidates = append(candidates, loadedIDs[0])
+	} else if len(loadedIDs) == 0 && len(loadedRefs) == 1 {
+		candidates = append(candidates, loadedRefs[0])
+	}
+	if id, ok := e.resolveImageID(imageID, candidates); ok {
+		return id, nil
+	}
+	if imageID == "" {
+		// Caller didn't specify an image ID (e.g., test
+		// suites and diagnostics, which refer to the image
+		// by tag), so there's nothing to resolve.
+		return "", nil
+	}
+	return "", fmt.Errorf("image %s was loaded from %s but cannot be found in the Docker image store (Docker reported: %q)",
+		imageID, path.Base(imageTarballPath), append(loadedIDs, loadedRefs...))
+}
+
+// tarballImageIDs returns the image IDs, other than recordedID,
+// under which the image in the tarball might be stored locally.
+func (e *dockerExecutor) tarballImageIDs(recordedID, imageTarballPath string) []string {
+	configDigests, indexDigest, err := imageTarballDigests(imageTarballPath)
 	if err != nil {
-		return fmt.Errorf("could not parse Docker response: %w", err)
+		e.logf("could not read image digests from %s, will rely on the IDs Docker reports when loading it: %s", path.Base(imageTarballPath), err)
+		return nil
 	}
-	if message.Error != nil {
-		return fmt.Errorf("ImageLoad: %w", message.Error)
+	var ids []string
+	if len(configDigests) == 1 {
+		ids = append(ids, configDigests[0])
 	}
-	// message.Stream is typically "Loaded image: hello-world:latest\n"
-	e.logf("%s", strings.TrimSuffix(message.Stream, "\n"))
-	return nil
+	if indexDigest != "" {
+		ids = append(ids, indexDigest)
+	}
+	return slices.DeleteFunc(ids, func(id string) bool { return id == recordedID })
+}
+
+// resolveImageID returns the local ID of the first candidate that is
+// present in the Docker image store.
+func (e *dockerExecutor) resolveImageID(recordedID string, candidates []string) (string, bool) {
+	for _, ref := range candidates {
+		if id, ok := e.inspectID(ref); ok {
+			if recordedID != "" {
+				e.logf("Image recorded as %s is in the local image store as %s", recordedID, id)
+			}
+			return id, true
+		}
+	}
+	return "", false
+}
+
+// inspectID returns the local image ID of ref, if ref is present in
+// the Docker image store.
+func (e *dockerExecutor) inspectID(ref string) (string, bool) {
+	if ref == "" {
+		return "", false
+	}
+	info, _, err := e.dockerclient.ImageInspectWithRaw(context.TODO(), ref)
+	if err != nil {
+		return "", false
+	}
+	return info.ID, true
 }
 
 func (e *dockerExecutor) config(spec containerSpec) (dockercontainer.Config, dockercontainer.HostConfig) {
