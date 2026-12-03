@@ -243,7 +243,15 @@ func (e *singularityExecutor) convertDockerImage(srcPath, dstPath string) error 
 // If containerClient is nil or a cache project/collection cannot be
 // found or created, LoadImage converts the image on the fly and
 // writes it to the local filesystem instead.
-func (e *singularityExecutor) LoadImage(dockerImageID string, imageTarballPath string, container arvados.Container, arvMountPoint string, containerClient *arvados.Client) error {
+//
+// The returned image reference is always dockerImageID: the
+// singularity image cache is keyed on the recorded ID, and Create
+// runs e.imageFilename regardless of spec.Image.
+func (e *singularityExecutor) LoadImage(dockerImageID string, imageTarballPath string, container arvados.Container, arvMountPoint string, containerClient *arvados.Client) (string, error) {
+	return dockerImageID, e.loadImage(dockerImageID, imageTarballPath, container, arvMountPoint, containerClient)
+}
+
+func (e *singularityExecutor) loadImage(dockerImageID string, imageTarballPath string, container arvados.Container, arvMountPoint string, containerClient *arvados.Client) error {
 	convertWithoutCache := func(err error) error {
 		if err != nil {
 			e.logf("cannot use singularity image cache: %s", err)

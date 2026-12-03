@@ -193,7 +193,7 @@ func (s *singularitySuite) TestImageCache_New(c *C) {
 	e, err := newSingularityExecutor(c.Logf)
 	c.Assert(err, IsNil)
 	setup := s.setupLoadTest(c, e)
-	err = e.LoadImage(setup.dockerImageID, arvadostest.BusyboxDockerImage(c), arvados.Container{RuntimeUserUUID: arvadostest.ActiveUserUUID}, mountdir, setup.containerClient)
+	_, err = e.LoadImage(setup.dockerImageID, arvadostest.BusyboxDockerImage(c), arvados.Container{RuntimeUserUUID: arvadostest.ActiveUserUUID}, mountdir, setup.containerClient)
 	c.Check(err, IsNil)
 	_, err = os.Stat(e.tmpdir + "/image.sif")
 	c.Check(err, NotNil)
@@ -222,7 +222,7 @@ func (s *singularitySuite) TestImageCache_SkipEmpty(c *C) {
 		})
 	c.Assert(err, IsNil)
 
-	err = e.LoadImage(setup.dockerImageID, arvadostest.BusyboxDockerImage(c), arvados.Container{RuntimeUserUUID: arvadostest.ActiveUserUUID}, mountdir, setup.containerClient)
+	_, err = e.LoadImage(setup.dockerImageID, arvadostest.BusyboxDockerImage(c), arvados.Container{RuntimeUserUUID: arvadostest.ActiveUserUUID}, mountdir, setup.containerClient)
 	c.Check(err, IsNil)
 	c.Check(e.imageFilename, Equals, e.tmpdir+"/image.sif")
 
@@ -270,7 +270,7 @@ func (s *singularitySuite) testImageCache(c *C, concurrency int) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			err := e.LoadImage(setups[i].dockerImageID, arvadostest.BusyboxDockerImage(c), arvados.Container{RuntimeUserUUID: arvadostest.ActiveUserUUID}, mountdirs[i], setups[i].containerClient)
+			_, err := e.LoadImage(setups[i].dockerImageID, arvadostest.BusyboxDockerImage(c), arvados.Container{RuntimeUserUUID: arvadostest.ActiveUserUUID}, mountdirs[i], setups[i].containerClient)
 			c.Check(err, IsNil)
 		}()
 	}

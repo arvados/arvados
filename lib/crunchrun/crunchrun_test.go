@@ -149,12 +149,22 @@ type stubExecutor struct {
 	closed      bool
 	runFunc     func() int
 	exit        chan int
+
+	// image reference LoadImage returns; if empty, it returns
+	// the recorded image ID
+	resolvedImage string
 }
 
 func (e *stubExecutor) LoadImage(imageId string, tarball string, container arvados.Container, keepMount string,
-	containerClient *arvados.Client) error {
+	containerClient *arvados.Client) (string, error) {
 	e.loaded = tarball
-	return e.loadErr
+	if e.loadErr != nil {
+		return "", e.loadErr
+	}
+	if e.resolvedImage != "" {
+		return e.resolvedImage, nil
+	}
+	return imageId, nil
 }
 func (e *stubExecutor) Runtime() string                 { return "stub" }
 func (e *stubExecutor) Version() string                 { return "stub " + cmd.Version.String() }
@@ -495,6 +505,18 @@ func (s *TestSuite) TestLoadImage(c *C) {
 	imageID, err = s.runner.LoadImage()
 	c.Check(err, ErrorMatches, ".*bork")
 	c.Check(s.executor.loaded, Matches, ".*"+regexp.QuoteMeta(arvadostest.DockerImage112Filename))
+
+	// The executor found the image under a different local ID
+	// than the one recorded in the collection: the runner must
+	// use the executor's reference.
+	s.runner.Container.ContainerImage = arvadostest.DockerImage112PDH
+	s.executor.loaded = ""
+	s.executor.loadErr = nil
+	s.executor.resolvedImage = "sha256:" + testConfigHex
+	imageID, err = s.runner.LoadImage()
+	c.Check(err, IsNil)
+	c.Check(imageID, Equals, "sha256:"+testConfigHex)
+	s.executor.resolvedImage = ""
 
 	s.runner.Container.ContainerImage = fakeInputCollectionPDH
 	s.executor.imageLoaded = false
