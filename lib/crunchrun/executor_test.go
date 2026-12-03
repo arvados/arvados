@@ -51,7 +51,7 @@ func (s *executorSuite) SetUpTest(c *C) {
 		Stdout:      nopWriteCloser{&s.stdout},
 		Stderr:      nopWriteCloser{&s.stderr},
 	}
-	err := s.executor.LoadImage("", arvadostest.BusyboxDockerImage(c), arvados.Container{}, "", nil)
+	_, err := s.executor.LoadImage("", arvadostest.BusyboxDockerImage(c), arvados.Container{}, "", nil)
 	c.Assert(err, IsNil)
 }
 
@@ -72,7 +72,7 @@ func (s *executorSuite) TestDiagnosticsImage(c *C) {
 	imagefile := c.MkDir() + "/hello-world.tar"
 	err := ioutil.WriteFile(imagefile, diagnostics.HelloWorldDockerImage, 0777)
 	c.Assert(err, IsNil)
-	err = s.executor.LoadImage("", imagefile, arvados.Container{}, "", nil)
+	_, err = s.executor.LoadImage("", imagefile, arvados.Container{}, "", nil)
 	c.Assert(err, IsNil)
 
 	c.Logf("Using container runtime: %s", s.executor.Runtime())
