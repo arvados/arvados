@@ -335,6 +335,7 @@ def add_arv_hints():
         "http://arvados.org/cwl#PreemptionBehavior",
         "http://arvados.org/cwl#ROCmRequirement",
         "http://arvados.org/cwl#PublishPorts",
+        "http://commonwl.org/cwltool#Loop",
     ])
 
 def exit_signal_handler(sigcode, frame):
