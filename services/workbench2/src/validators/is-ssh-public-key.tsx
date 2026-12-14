@@ -10,7 +10,7 @@
 
 // "mpint" stands for multi-precision integer, encoded as a 32-bit size
 // followed by "size" bytes of data.
-
+const MPINT_SIZE_BYTES = 4;
 const ERROR_MESSAGE = 'Public key is invalid';
 
 export const isSshPublicKey = (value: string): string | undefined => {
@@ -38,61 +38,37 @@ export const isSshPublicKey = (value: string): string | undefined => {
 
 // See RFC 4253; https://www.rfc-editor.org/info/rfc4253/#section-6.6
 const isRsaKeyData = (inputData: string): boolean => {
-    let pos = 0;
-    // First segment always encodes the ASCII string "ssh-rsa".
-    let segment = getMpIntSegment(inputData);
-    if (segment === null || segment.data !== "ssh-rsa") return false;
-    pos += segment.size;
-
-    // Key content is two mpints, the public exponent (e) and the modulus (n).
-    // Exponent e, in practice almost always 0x010001.
-    segment = getMpIntSegment(inputData.slice(pos));
-    // Check anyway. 5 == 4 + at least 1 byte of e.
-    if (segment === null || isBadRsaMpInt(segment, 5)) return false;
-    pos += segment.size;
-
-    // Modulus n.
-    segment = getMpIntSegment(inputData.slice(pos))
-    // Min size of n is 1024 bits; see ssh-keygen(1). 132 == 4 + 1024 / 8
-    if (segment === null || isBadRsaMpInt(segment, 132)) return false;
-    pos += segment.size;
-
-    if (pos !== inputData.length) return false;  // there's trailing data.
-    return true;
+    return validateSegments(inputData, [
+        // First segment always encodes the ASCII string "ssh-rsa".
+        (segment: string) => segment === "ssh-rsa",
+        // Exponent e; at least 1 byte, in practice almost always 0x010001.
+        (segment: string) => isGoodRsaMpInt(segment, 1),
+        // Modulus n; min size is 1024 bits (128 bytes); see ssh-keygen(1).
+        (segment: string) => isGoodRsaMpInt(segment, 128),
+    ]);
 };
+
 
 // See RFC 8709; https://www.rfc-editor.org/info/rfc8709/#section-4
 const isEd25519KeyData = (inputData: string): boolean => {
-    let pos = 0;
-    // First segment always encodes the ASCII string "ssh-ed25519".
-    let segment = getMpIntSegment(inputData);
-    if (segment === null || segment.data !== "ssh-ed25519") return false;
-    pos += segment.size;
-
-    // Key data is a 32-byte mpint.
-    segment = getMpIntSegment(inputData.slice(pos))
-    // Size check includes 4 bytes for "size" itself.
-    if (segment === null || segment.size !== 36) return false;
-    pos += segment.size;
-
-    if (pos !== inputData.length) return false;  // there's trailing data.
-    return true;
+    return validateSegments(inputData, [
+        // First segment always encodes the ASCII string "ssh-ed25519".
+        (segment: string) => segment === "ssh-ed25519",
+        // Fixed-size 32-bit key.
+        (segment: string) => segment.length === 32,
+    ]);
 };
 
-type MpInt = {
-    size: number;  // size of this mpint segment in bytes, including the size field itself (4 bytes).
-    data: string;  // payload of the given size.
-};
+const getMpIntSegment = (stream: string): string | null => {
+    if (stream.length < MPINT_SIZE_BYTES) return null;
 
-const getMpIntSegment = (stream: string): MpInt | null => {
-    if (stream.length < 4) return null;
-
-    const size = 4 + arrayToUint(
-        stream.slice(0, 4).split("").map((c) => c.charCodeAt(0))
+    const size = arrayToUint(
+        stream.slice(0, MPINT_SIZE_BYTES).split("").map((c) => c.charCodeAt(0))
     );
-    if (stream.length < size) return null;  // size is out of bound.
+    const end = size + MPINT_SIZE_BYTES;
+    if (stream.length < end) return null;  // size is out of bound.
 
-    return { size, data: stream.slice(4, size) };
+    return stream.slice(MPINT_SIZE_BYTES, end);
 };
 
 // Interpret uint8 array as little-endian unsigned integer.
@@ -106,10 +82,22 @@ const arrayToUint = (intArray: readonly number[]): number => {
     );
 };
 
-const isBadRsaMpInt = (segment: Readonly<MpInt>, minSize: number): boolean => (
-    // NOTE: minSize should include the 4 bytes of "size" itself.
-    segment.size < minSize
+const isGoodRsaMpInt = (segment: string, minSize: number): boolean => (
+    segment.length >= minSize
     // When interpreted as a signed integer, sign (formally most significant)
     // bit must be zero. This is why a modulus may have 1-byte zero padding.
-    || !!(segment.data.charCodeAt(0) & 0x0080)  // leading bit in UTF-16 encoding
+    && !(segment.charCodeAt(0) & 0x0080)  // leading bit in UTF-16 encoding
 );
+
+type SegmentValidator = (string) => boolean;
+
+const validateSegments = (inputData: string, validators: readonly SegmentValidator[]): boolean => {
+    let pos = 0;
+    for (const validator of validators) {
+        const segment = getMpIntSegment(inputData.slice(pos));
+        if (segment === null || !validator(segment)) return false;
+        pos += segment.length + MPINT_SIZE_BYTES;
+    }
+    if (pos !== inputData.length) return false;  // there's trailing data.
+    return true;
+};
