@@ -40,11 +40,11 @@ export const isSshPublicKey = (value: string): string | undefined => {
 const isRsaKeyData = (inputData: string): boolean => {
     return validateSegments(inputData, [
         // First segment always encodes the ASCII string "ssh-rsa".
-        (segment: string) => segment === "ssh-rsa",
+        (segment) => segment === "ssh-rsa",
         // Exponent e; at least 1 byte, in practice almost always 0x010001.
-        (segment: string) => isGoodRsaMpInt(segment, 1),
+        (segment) => isGoodRsaMpInt(segment, 1),
         // Modulus n; min size is 1024 bits (128 bytes); see ssh-keygen(1).
-        (segment: string) => isGoodRsaMpInt(segment, 128),
+        (segment) => isGoodRsaMpInt(segment, 128),
     ]);
 };
 
@@ -53,9 +53,9 @@ const isRsaKeyData = (inputData: string): boolean => {
 const isEd25519KeyData = (inputData: string): boolean => {
     return validateSegments(inputData, [
         // First segment always encodes the ASCII string "ssh-ed25519".
-        (segment: string) => segment === "ssh-ed25519",
+        (segment) => segment === "ssh-ed25519",
         // Fixed-size 32-bit key.
-        (segment: string) => segment.length === 32,
+        (segment) => segment.length === 32,
     ]);
 };
 
